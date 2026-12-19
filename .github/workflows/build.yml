@@ -1,6 +1,7 @@
 # WakeDeck.exe 自動ビルド (GitHub Actions / Windows ランナー)
 # - main への push と手動実行でビルドし、Artifacts に WakeDeck.exe を置く
 # - v* タグ (例: v1.0.0) を push すると Release にも exe を添付する
+# - リリースノートの「変更点」は、前回タグ以降のコミット件名から自動生成する
 name: Build WakeDeck.exe
 
 on:
@@ -15,7 +16,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # 変更点の自動生成にタグと履歴が要るため、全履歴を取得する。
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -36,8 +40,35 @@ jobs:
           name: WakeDeck-exe
           path: dist/WakeDeck.exe
 
+      - name: Generate release notes (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          tag_name="${GITHUB_REF_NAME}"
+          previous_tag=$(git tag --list 'v*' --sort=-v:refname | grep -vx "$tag_name" | head -n 1 || true)
+          if [ -n "$previous_tag" ]; then
+            range="$previous_tag..HEAD"
+          else
+            range="HEAD"
+          fi
+          # 件名のバージョン表記 (先頭の「vX.Y.Z:」と末尾の「(vX.Y.Z)」) は
+          # ノートでは重複するので外す。
+          changes=$(git log --reverse --pretty=format:'- %s' "$range" | sed -E -e 's/^- v[0-9]+\.[0-9]+\.[0-9]+: /- /' -e 's/ \(v[0-9]+\.[0-9]+\.[0-9]+\)$//')
+          if [ -z "$changes" ]; then
+            changes="- 変更なし (再ビルド)"
+          fi
+          {
+            echo "WakeDeck ${tag_name} です。"
+            echo
+            echo "## 変更点"
+            echo
+            printf '%s\n' "$changes"
+          } > release-notes.md
+          cat release-notes.md
+
       - name: Attach to Release (tags only)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/WakeDeck.exe
+          body_path: release-notes.md
